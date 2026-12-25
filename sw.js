@@ -1,7 +1,8 @@
-const CACHE_NAME = 'deeper-app-v1';
+const CACHE_NAME = 'deeper-app-v3';
 const APP_SHELL = [
   './',
   './index.html',
+  './firebase-config.js',
   './manifest.webmanifest',
   './og-image.png',
   './icons/deeper-32.png',

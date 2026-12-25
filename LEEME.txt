@@ -1,0 +1,14 @@
+DEEPER - CORRECCIÓN DEL NOMBRE DEL JUGADOR
+==========================================
+
+Para actualizar el repositorio GitHub Pages existente:
+1. Sube index.html y sw.js a la raíz del repositorio.
+2. Sustituye los archivos anteriores con el mismo nombre.
+3. Pulsa Commit changes.
+4. Espera al workflow de GitHub Pages (marca verde).
+5. Recarga la web con Ctrl+F5. Si usas la PWA instalada, ciérrala por completo y vuelve a abrirla.
+
+La corrección mantiene los modos, Firebase y el juego online. Mejora la resolución del
+nombre en el minero local y en el jugador remoto, persiste el nombre usado en Firestore,
+y muestra hasta 14 caracteres en la etiqueta del minero en lugar de recortarlo a 8.
+El Service Worker pasa a deeper-app-v3 para invalidar la caché antigua.

@@ -2119,6 +2119,11 @@
 </noscript>
 
   <main id="m" class="screen" aria-live="polite"></main>
+<!-- Firebase compat SDK: conserva la API Firestore que ya utiliza el juego. -->
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore-compat.js"></script>
+<script src="./firebase-config.js"></script>
 <script>
 'use strict';
 
@@ -3387,12 +3392,52 @@ if (!uid) {
   try { localStorage.setItem('abisal_uid', uid); } catch (_) {}
 }
 
-// Se conserva la conexión de base de datos que utilizaba el HTML original.
+// Conexión online: conserva Claude cuando existe y, en publicación estática,
+// usa Firebase Authentication anónima + Cloud Firestore.
 let db = null;
-const dbReady = Promise.resolve()
-  .then(() => window.claude?.use ? window.claude.use('db') : null)
-  .then(value => (db = value || null))
-  .catch(() => null);
+const dbReady = Promise.resolve().then(async () => {
+  // Compatibilidad con el entorno original de desarrollo.
+  if (window.claude?.use) {
+    try {
+      const legacyDatabase = await window.claude.use('db');
+      if (legacyDatabase) { db = legacyDatabase; return db; }
+    } catch (legacyError) {
+      console.info('DEEPER: el servicio de base de datos del entorno original no está disponible.');
+    }
+  }
+
+  const config = window.DEEPER_FIREBASE_CONFIG || {};
+  const configured = Boolean(
+    config.apiKey && config.projectId && config.appId &&
+    !/PEGA_|TU_|REEMPLAZA|YOUR_/i.test(`${config.apiKey} ${config.projectId} ${config.appId}`)
+  );
+  if (!configured) {
+    console.info('DEEPER: falta completar firebase-config.js para activar el juego online.');
+    return null;
+  }
+  if (!window.firebase?.initializeApp) {
+    throw new Error('No se ha podido cargar Firebase. Comprueba tu conexión e inténtalo de nuevo.');
+  }
+
+  const firebaseApp = window.firebase.apps.length
+    ? window.firebase.app()
+    : window.firebase.initializeApp(config);
+  const auth = firebaseApp.auth();
+  if (typeof auth.authStateReady === 'function') await auth.authStateReady();
+  if (!auth.currentUser) await auth.signInAnonymously();
+  if (!auth.currentUser?.uid) throw new Error('Firebase no ha podido identificar esta sesión.');
+
+  // La identidad autenticada pasa a ser el ID de jugador que usa DEEPER.
+  uid = auth.currentUser.uid;
+  try { localStorage.setItem('abisal_uid', uid); } catch (_) {}
+  db = firebaseApp.firestore();
+  window.DEEPER_DB_PROVIDER = 'firebase-firestore';
+  return db;
+}).catch(error => {
+  window.DEEPER_DB_CONNECTION_ERROR = error?.message || String(error);
+  console.error('DEEPER: no se pudo conectar con Firebase:', error);
+  return null;
+});
 
 
 // Estadísticas persistentes del minero. El ID anónimo se conserva en este navegador.
@@ -3822,8 +3867,23 @@ function wrapCanvasLabel(context, value, maxWidth, maxLines = 2) {
   return lines;
 }
 
+function getPlayerDisplayName(player) {
+  if (!player) return 'MINERO';
+  const isLocalPlayer = player.id === uid;
+  let storedName = '';
+  try { storedName = localStorage.getItem('abisal_name') || ''; } catch (_) {}
+  const candidates = isLocalPlayer
+    ? [homeNameInput?.value, name, storedName, player.name, player.displayName, player.username, player.playerName]
+    : [player.name, player.displayName, player.username, player.playerName,
+       sharedRoom?.hostId === player.id ? sharedRoom?.hostName : ''];
+  for (const candidate of candidates) {
+    const value = String(candidate || '').replace(/[\u0000-\u001f]/g, '').trim();
+    if (value) return value.slice(0, 14);
+  }
+  return 'MINERO';
+}
 function currentPlayers() {
-  const mine = { id: uid, name: name || 'Tú', ans: S?.ans || [], bombScore: Number(S?.bombScore) || 0, roundIndex: sharedPlayerState.roundIndex, roundStatus: sharedPlayerState.roundStatus };
+  const mine = { id: uid, name: getPlayerDisplayName({ id: uid, name }), ans: S?.ans || [], bombScore: Number(S?.bombScore) || 0, roundIndex: sharedPlayerState.roundIndex, roundStatus: sharedPlayerState.roundStatus };
   // La sala admite dos personas: ambos mineros aparecen en el mismo mapa.
   if (code) return [mine, ...roomPlayers().filter(player => player.id !== uid)].slice(0, ROOM_MAX_PLAYERS);
   if (activeModeId === 'bomb' && S?.soloBomb?.bot) return [mine, { ...S.soloBomb.bot, ans: [], roundIndex: 0, roundStatus: 'playing' }];
@@ -4071,7 +4131,10 @@ function drawMine(time) {
     const miner = canvasState.miners[player.id];
     const x = columns[index] * BLOCK + 15;
     const y = Math.max(22, GROUND + Math.floor(miner.depth) * BLOCK - camera - 34);
-    const playerName = String(player.name || 'MINERO').slice(0, 8).toUpperCase();
+    // Usa el nombre elegido por el jugador (también desde localStorage para
+    // cubrir el primer frame tras el spawn o una reconexión de Firebase).
+    // Se muestra hasta el límite real del campo de nombre: 14 caracteres.
+    const playerName = getPlayerDisplayName(player).toLocaleUpperCase();
     const score = Math.round(total(player));
     context.font = '7px "DM Mono", monospace';
     const nameWidth = context.measureText(playerName).width + 8;
@@ -4788,7 +4851,7 @@ async function start(roomCode, roomMode = 'solo') {
     if (roomMode === 'create') {
       if (metaSnapshot.exists || existingPlayers.length) throw new Error('Ese código de sala ya está ocupado. Vuelve a crear la sala.');
       roomData = {
-        type: 'deeper-room', code, mode: activeModeId, language: currentLanguage, hostId: uid, hostName: name,
+        type: 'deeper-room', code, mode: activeModeId, language: currentLanguage, hostId: uid, hostName: getPlayerDisplayName({ id: uid, name }),
         playerIds: [uid], status: 'waiting', roundIndex: 0,
         turnStartedAt: 0, turnDeadlineAt: 0, createdAt: Date.now(),
         maxPlayers: ROOM_MAX_PLAYERS
@@ -4895,7 +4958,7 @@ async function save() {
   if (!code || !db || !S) return Promise.resolve();
   const snapshot = S.ans.map(answer => ({ ...answer }));
   const payload = {
-    name, ans: snapshot, mode: activeModeId,
+    name: getPlayerDisplayName({ id: uid, name }), ans: snapshot, mode: activeModeId,
     status: 'playing',
     roundIndex: Number(sharedPlayerState.roundIndex) || 0,
     roundStatus: sharedPlayerState.roundStatus || 'idle',
