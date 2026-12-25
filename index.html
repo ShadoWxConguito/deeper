@@ -3658,6 +3658,8 @@ let sharedAdvanceRound = -1;
 let sharedRouteStartBusy = false;
 let sharedDisplayedRound = -1;
 let sharedWaitingRendered = false;
+let sharedRevealRenderedRound = -1;
+const SHARED_ROUND_REVEAL_MS = 2400;
 let lobbyStartButton = null;
 let lobbyStatusNode = null;
 let publicRoomsUnsubscribe = null;
@@ -3804,6 +3806,19 @@ function total(player) {
   }
   return (player.ans || []).reduce((score, answer, index) => score + (Number(answer.p) || 0) + bonusFor(player, index), 0);
 }
+// En partidas compartidas, la respuesta y sus puntos permanecen ocultos hasta
+// que el documento de sala entra en round-result. Así ambos mineros empiezan
+// a excavar al mismo tiempo, cuando se revela la ronda.
+function visibleSharedTotal(player) {
+  const score = total(player);
+  if (!code || !sharedRoom || activeModeId === 'bomb') return score;
+  const roundIndex = Number(sharedRoom.roundIndex ?? 0);
+  const answer = player?.ans?.[roundIndex];
+  const revealed = sharedRoom.status === 'round-result' && Number(sharedRoom.lastResolvedRound) === roundIndex;
+  if (!answer || revealed) return score;
+  const currentRoundPoints = (Number(answer.p) || 0) + bonusFor(player, roundIndex);
+  return Math.max(0, score - currentRoundPoints);
+}
 function rawTotal(answers) {
   return (answers || []).reduce((score, answer) => score + (Number(answer.p) || 0), 0);
 }
@@ -3830,13 +3845,16 @@ function playerAnswerLabel(player) {
     return 'ESPERANDO';
   }
 
-  // En online muestra la respuesta de ESTA ronda, no la de la ronda anterior:
-  // así se ve claramente quién ya respondió y quién sigue pensando.
+  // En online solo se revela la palabra cuando todos han terminado la ronda.
+  // Antes de ese momento, el minero indica que ha enviado el turno sin mostrar
+  // la respuesta que ha elegido.
   if (code && sharedRoom) {
     const roundIndex = Math.max(0, Number(sharedRoom.roundIndex ?? 0));
     const playerRound = Number(player.roundIndex ?? -1);
     const isDone = playerRound === roundIndex && player.roundStatus === 'done';
     if (!isDone) return 'PENSANDO…';
+    const revealNow = sharedRoom.status === 'round-result' && Number(sharedRoom.lastResolvedRound) === roundIndex;
+    if (!revealNow) return tr('TURNO ENVIADO');
     const answer = player.ans?.[roundIndex];
     if (answer?.w) return answer.w;
     if (answer?.timeout || answer?.miss) return 'SIN RESPUESTA';
@@ -4006,7 +4024,7 @@ function drawMine(time) {
   const columns = count === 1 ? [10] : count === 2 ? [5, 17] : count === 3 ? [2, 10, 18] : [1, 7, 13, 19];
 
   players.forEach((player, index) => {
-    const targetScore = (activeModeId === 'bomb' || code) ? total(player) : rawTotal(player.ans);
+    const targetScore = code && activeModeId !== 'bomb' ? visibleSharedTotal(player) : (activeModeId === 'bomb' ? total(player) : rawTotal(player.ans));
     const targetDepth = targetScore / BLOCK;
     let miner = canvasState.miners[player.id];
     if (!miner) miner = canvasState.miners[player.id] = { depth: 0, next: 0, hit: 0 };
@@ -4024,7 +4042,7 @@ function drawMine(time) {
 
   const maxDepth = Math.max(0, ...players.map(player => canvasState.miners[player.id].depth)) * BLOCK;
   const sceneBiome = biomeForDepth(maxDepth);
-  updateMineProgress(code ? total({ id: uid, name, ans: S?.ans || [] }) : rawTotal(S?.ans || []));
+  updateMineProgress(code ? (activeModeId === 'bomb' ? total({ id: uid, name, ans: S?.ans || [] }) : visibleSharedTotal({ id: uid, name, ans: S?.ans || [] })) : rawTotal(S?.ans || []));
   canvasState.camera += (Math.max(0, maxDepth + GROUND - 128) - canvasState.camera) * (.08 * Math.max(.5, Math.min(1.5, (Number(gameSettings.animationSpeed) || 100) / 100)));
   const camera = Math.round(canvasState.camera);
   sceneBiome.bg.forEach((color, index) => rect(0, index * 19 - camera, W, 19, color));
@@ -4135,7 +4153,7 @@ function drawMine(time) {
     // cubrir el primer frame tras el spawn o una reconexión de Firebase).
     // Se muestra hasta el límite real del campo de nombre: 14 caracteres.
     const playerName = getPlayerDisplayName(player).toLocaleUpperCase();
-    const score = Math.round(total(player));
+    const score = Math.round(code && activeModeId !== 'bomb' ? visibleSharedTotal(player) : total(player));
     context.font = '7px "DM Mono", monospace';
     const nameWidth = context.measureText(playerName).width + 8;
     const scoreText = `${score} PTS`;
@@ -4815,7 +4833,7 @@ async function start(roomCode, roomMode = 'solo') {
   advanceTimeoutId = null; timerId = null; roomHeartbeatId = null; roomMonitorId = null;
   canvas = null; code = roomCode; sharedRoom = null; sharedMetaRef = null;
   sharedPlayerState = { roundIndex: 0, roundStatus: 'idle', routeReadyStage: -1, lastSeenAt: Date.now() };
-  sharedDisplayedRound = -1; sharedWaitingRendered = false; sharedAdvanceBusy = false; sharedAdvanceRound = -1; sharedRouteStartBusy = false; sharedDisplayedBombKey = ''; bombAdvanceBusy = false;
+  sharedDisplayedRound = -1; sharedWaitingRendered = false; sharedRevealRenderedRound = -1; sharedAdvanceBusy = false; sharedAdvanceRound = -1; sharedRouteStartBusy = false; sharedDisplayedBombKey = ''; bombAdvanceBusy = false;
   applyGameMode(selectedModeId);
   others = [];
   if (!code) {
@@ -4853,7 +4871,7 @@ async function start(roomCode, roomMode = 'solo') {
       roomData = {
         type: 'deeper-room', code, mode: activeModeId, language: currentLanguage, hostId: uid, hostName: getPlayerDisplayName({ id: uid, name }),
         playerIds: [uid], status: 'waiting', roundIndex: 0,
-        turnStartedAt: 0, turnDeadlineAt: 0, createdAt: Date.now(),
+        turnStartedAt: 0, turnDeadlineAt: 0, roundRevealStartedAt: 0, roundRevealUntilAt: 0, createdAt: Date.now(),
         maxPlayers: ROOM_MAX_PLAYERS
       };
       await sharedMetaRef.set(roomData);
@@ -5049,7 +5067,7 @@ async function startSharedGame() {
     turnStartedAt: now,
     turnDeadlineAt: activeModeId === 'bomb' ? bombState.deadlineAt : now + onlineTurnSeconds() * 1000,
     bombState,
-    lastResolvedRound: -1, roundMissed: [] };
+    lastResolvedRound: -1, roundMissed: [], roundRevealStartedAt: 0, roundRevealUntilAt: 0 };
   await sharedMetaRef.set(next);
   sharedRoom = next;
   sharedDisplayedBombKey = '';
@@ -5109,19 +5127,76 @@ function showSharedWaiting(answer, timedOut = false) {
   setScreen('play-screen');
   const visual = addMinePanel();
   const panel = el('section', '', 'control-panel shared-wait-panel');
-  const points = Number(answer?.p) || 0;
   panel.append(el('div', 'TURNO ENVIADO', 'eyebrow'), el('h2', timedOut ? 'Se acabó tu tiempo' : 'Respuesta guardada', 'question-title'));
-  if (answer?.w) panel.append(el('p', `Has respondido: ${answer.w}`, 'shared-answer-copy'));
-  const waitScore = el('div', `${points} PTS`, 'shared-wait-score'); waitScore.id = 'shared-wait-score'; panel.append(waitScore);
+  // No mostrar aquí ni la palabra ni los puntos: ambos se revelan juntos
+  // cuando Firestore confirma que los dos jugadores han terminado.
   const rival = activeRoomPlayers().find(player => player.id !== uid);
   const rivalDone = rival && Number(rival.roundIndex) === Number(sharedRoom?.roundIndex) && rival.roundStatus === 'done';
-  panel.append(el('p', rivalDone ? `${rival.name || 'Tu rival'} también ha respondido. Preparando la siguiente ronda…` : `Esperando a ${rival?.name || 'tu rival'} o a que termine el tiempo.`, 'shared-wait-copy'));
+  panel.append(el('p', rivalDone ? `${rival.name || 'Tu rival'} también ha respondido. Preparando la excavación…` : `Esperando a ${rival?.name || 'tu rival'} o a que termine el tiempo.`, 'shared-wait-copy'));
   const clock = el('div', '…', 'shared-turn-clock timer'); clock.classList.add('shared-turn-clock');
   const track = el('div', '', 'timer-track'); const fill = el('div', '', 'timer-fill'); fill.classList.add('shared-turn-fill'); track.append(fill);
   panel.append(clock, track);
   const status = el('p', '', 'room-status-line'); status.id = 'shared-opponent-status'; panel.append(status); updateSharedOpponentStatus(status);
   const layout = makeGameboyShell(visual, panel, null, null, 'WAITING FOR RIVAL'); add(layout);
   runSharedTurnClock(clock, fill, Number(sharedRoom?.turnDeadlineAt) || Date.now());
+}
+
+function showSharedRoundResult() {
+  if (!sharedRoom || !S) return;
+  const roundIndex = Number(sharedRoom.lastResolvedRound ?? sharedRoom.roundIndex ?? 0);
+  if (sharedRevealRenderedRound === roundIndex && m.classList.contains('answer-result-screen')) return;
+  sharedRevealRenderedRound = roundIndex;
+  sharedWaitingRendered = false;
+  if (timerId) clearInterval(timerId);
+  timerId = null;
+  setScreen('answer-result-screen');
+
+  const visual = addMinePanel();
+  const panel = el('section', '', 'control-panel result-hero shared-round-result');
+  panel.append(
+    el('div', `${tr('RONDA')} ${roundIndex + 1}/${N}`, 'eyebrow'),
+    el('h2', questionText(S.qs[roundIndex]), 'question-title')
+  );
+  const list = el('ul', '', 'answer-list');
+  const players = [...activeRoomPlayers()];
+  const order = Array.isArray(sharedRoom.playerIds) ? sharedRoom.playerIds : [];
+  players.sort((a, b) => {
+    const ai = order.indexOf(a.id), bi = order.indexOf(b.id);
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+  });
+  players.forEach(player => {
+    const answer = player.ans?.[roundIndex] || {};
+    const points = Math.max(0, Number(answer.p) || 0) + bonusFor(player, roundIndex);
+    const copy = el('div', '', 'answer-copy');
+    copy.append(
+      el('span', String(player.name || tr('Minero')), 'answer-question'),
+      el('span', answer.w || tr('Sin respuesta'), 'answer-word')
+    );
+    const score = el('span', `${points > 0 ? '+' : ''}${points} PTS`, 'answer-points');
+    const item = el('li', '', 'answer-row');
+    item.append(copy, score);
+    list.append(item);
+  });
+  panel.append(list);
+  const clock = el('div', '…', 'timer shared-reveal-clock');
+  const track = el('div', '', 'timer-track');
+  const fill = el('div', '', 'timer-fill');
+  track.append(fill);
+  panel.append(clock, track);
+  add(makeGameboyShell(visual, panel, null, null, 'ROUND REVEAL'));
+
+  const revealUntil = Number(sharedRoom.roundRevealUntilAt) || Date.now();
+  const update = () => {
+    const remaining = Math.max(0, (revealUntil - Date.now()) / 1000);
+    clock.textContent = `${remaining.toFixed(1)}s`;
+    fill.style.width = `${Math.max(0, remaining / (SHARED_ROUND_REVEAL_MS / 1000) * 100)}%`;
+    if (remaining <= 0) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  };
+  update();
+  timerId = setInterval(update, 80);
 }
 
 function runSharedRouteClock(clock, fill, deadline) {
@@ -5181,16 +5256,52 @@ async function beginSharedExpeditionStage() {
 function maybeStartSharedStage() { beginSharedExpeditionStage(); }
 
 async function maybeAdvanceSharedTurn() {
-  if (!code || !db || !sharedRoom || sharedRoom.status !== 'playing' || sharedAdvanceBusy) return;
-  if (activeModeId === 'bomb') return;
+  if (!code || !db || !sharedRoom || activeModeId === 'bomb' || sharedAdvanceBusy) return;
   const roundIndex = Number(sharedRoom.roundIndex) || 0;
-  if (sharedAdvanceRound === roundIndex) return;
   const players = activeRoomPlayers();
-  if (!players.length) return;
+  if (!players.length || coordinatorFor(players) !== uid) return;
+
+  // Fase 2: tras mostrar el resultado y dejar que ambos mineros excaven,
+  // el coordinador abre la siguiente pregunta para los dos a la vez.
+  if (sharedRoom.status === 'round-result') {
+    const revealUntil = Number(sharedRoom.roundRevealUntilAt) || 0;
+    if (Date.now() < revealUntil) return;
+    sharedAdvanceBusy = true;
+    sharedAdvanceRound = roundIndex;
+    try {
+      const nextRound = roundIndex + 1;
+      const finished = nextRound >= N;
+      const nextIsExpeditionStage = activeModeId === 'expedition' && !finished && nextRound % EXPEDITION_STAGE_SIZE === 0;
+      const now = Date.now();
+      const nextMeta = {
+        ...sharedRoom,
+        status: finished ? 'finished' : nextIsExpeditionStage ? 'route-select' : 'playing',
+        roundIndex: nextRound,
+        lastResolvedRound: roundIndex,
+        roundRevealStartedAt: 0,
+        roundRevealUntilAt: 0,
+        turnStartedAt: finished || nextIsExpeditionStage ? 0 : now,
+        turnDeadlineAt: finished ? 0 : nextIsExpeditionStage ? now + EXPEDITION_ROUTE_SECONDS * 1000 : now + onlineTurnSeconds() * 1000
+      };
+      await sharedMetaRef.set(nextMeta);
+      await syncPublicRoomDirectory(nextMeta, finished ? 'finished' : nextMeta.status);
+      sharedAdvanceRound = -1;
+    } catch (error) {
+      syncWarning = true; sharedAdvanceRound = -1;
+      console.warn('No se pudo abrir la siguiente ronda compartida:', error);
+    } finally { sharedAdvanceBusy = false; }
+    return;
+  }
+
+  // Solo se puede cerrar una ronda activa cuando ambos han contestado o se
+  // ha agotado el tiempo. En ese momento se revela el resultado, pero todavía
+  // no se incrementa roundIndex: ambos clientes muestran la misma ronda.
+  if (sharedRoom.status !== 'playing') return;
+  if (sharedAdvanceRound === roundIndex) return;
   const allDone = players.every(player => Number(player.roundIndex) === roundIndex && player.roundStatus === 'done');
   const expired = Date.now() >= Number(sharedRoom.turnDeadlineAt || 0);
   if (!allDone && !expired) return;
-  if (coordinatorFor(players) !== uid) return;
+
   sharedAdvanceBusy = true;
   sharedAdvanceRound = roundIndex;
   try {
@@ -5201,25 +5312,24 @@ async function maybeAdvanceSharedTurn() {
     for (const playerId of missedIds) {
       if (!missedTurns.some(item => item.playerId === playerId && Number(item.roundIndex) === roundIndex)) missedTurns.push({ playerId, roundIndex });
     }
-    const nextRound = roundIndex + 1;
-    const finished = nextRound >= N;
-    const nextIsExpeditionStage = activeModeId === 'expedition' && !finished && nextRound % EXPEDITION_STAGE_SIZE === 0;
     const now = Date.now();
-    const nextMeta = {
+    const revealMeta = {
       ...sharedRoom,
-      status: finished ? 'finished' : nextIsExpeditionStage ? 'route-select' : 'playing',
-      roundIndex: nextRound,
+      status: 'round-result',
       lastResolvedRound: roundIndex,
       roundMissed: missedIds,
       missedTurns,
-      turnStartedAt: finished || nextIsExpeditionStage ? 0 : now,
-      turnDeadlineAt: finished ? 0 : nextIsExpeditionStage ? now + EXPEDITION_ROUTE_SECONDS * 1000 : now + onlineTurnSeconds() * 1000
+      roundRevealStartedAt: now,
+      roundRevealUntilAt: now + SHARED_ROUND_REVEAL_MS,
+      turnStartedAt: 0,
+      turnDeadlineAt: 0
     };
-    await sharedMetaRef.set(nextMeta);
-    await syncPublicRoomDirectory(nextMeta, finished ? 'finished' : nextMeta.status);
+    await sharedMetaRef.set(revealMeta);
+    await syncPublicRoomDirectory(revealMeta, 'playing');
+    sharedAdvanceRound = -1;
   } catch (error) {
     syncWarning = true; sharedAdvanceRound = -1;
-    console.warn('No se pudo cerrar el turno compartido:', error);
+    console.warn('No se pudo revelar la ronda compartida:', error);
   } finally { sharedAdvanceBusy = false; }
 }
 
@@ -5763,6 +5873,10 @@ function handleSharedRoomSnapshot() {
     const key = bombStateKey();
     if (key !== sharedDisplayedBombKey || !m.classList.contains('play-screen')) askBombShared();
     maybeAdvanceBomb();
+    return;
+  }
+  if (sharedRoom.status === 'round-result') {
+    showSharedRoundResult();
     return;
   }
   if (sharedRoom.status === 'finished') {
