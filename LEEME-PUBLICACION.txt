@@ -1,0 +1,29 @@
+DEEPER — PUBLICACIÓN Y POSICIONAMIENTO
+========================================
+
+CONTENIDO
+- index.html: aplicación DEEPER.
+- manifest.webmanifest y sw.js: instalación PWA y caché offline.
+- icons/: iconos de aplicación.
+- robots.txt: permite el rastreo y declara dónde está el sitemap.
+- sitemap.xml: indica a los buscadores la URL pública principal.
+- og-image.png: imagen de vista previa al compartir el enlace en redes y chats.
+
+ANTES DE PUBLICAR (OBLIGATORIO)
+1. Elige la URL pública definitiva (por ejemplo, https://deeper.tudominio.com/).
+2. Sustituye TODAS las apariciones de https://TU-DOMINIO.com/ en index.html, robots.txt y sitemap.xml por la URL definitiva, respetando la ruta. Esto actualiza canonical, Open Graph, datos estructurados y sitemap.
+3. Si publicas en una subcarpeta (por ejemplo https://ejemplo.com/deeper/), usa esa URL completa en sitemap.xml y en og:url / JSON-LD (y la URL correspondiente del sitemap en robots.txt).
+4. Sube el CONTENIDO de esta carpeta al directorio raíz de la web. index.html, robots.txt y sitemap.xml deben quedar accesibles en la raíz pública.
+5. Comprueba en el navegador que abren: /robots.txt, /sitemap.xml, /manifest.webmanifest y /sw.js. La web debe servirse por HTTPS para que el Service Worker y la instalación PWA funcionen.
+
+DESPUÉS DE PUBLICAR
+- Añade el sitio en Google Search Console y verifica que eres propietario.
+- Envía la URL https://TU-DOMINIO.com/sitemap.xml (con tu dominio real) en la sección Sitemaps.
+- Añade también el sitio a Bing Webmaster Tools y envía el sitemap.
+- Solicita la indexación de la página principal. La indexación no es instantánea ni está garantizada.
+
+IMPORTANTE
+- Un sitemap ayuda a descubrir URLs, pero no garantiza aparecer ni subir posiciones.
+- Como DEEPER es una aplicación de una sola página, el sitemap incluye solo la página principal.
+- No se ha generado un archivo google-site-verification: Google debe darte un token propio desde Search Console.
+- No se incluye ads.txt: solo hace falta si más adelante utilizas una plataforma publicitaria que lo requiera.

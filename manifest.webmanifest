@@ -1,0 +1,35 @@
+{
+  "id": "./",
+  "name": "DEEPER — El juego de las respuestas raras",
+  "short_name": "DEEPER",
+  "description": "Juego de preguntas y respuestas raras. Clásico, Rápido y Bomba.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#100d1c",
+  "theme_color": "#100d1c",
+  "categories": [
+    "games",
+    "entertainment"
+  ],
+  "icons": [
+    {
+      "src": "./icons/deeper-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/deeper-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
